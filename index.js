@@ -11,18 +11,17 @@ app.use(express.json());
 app.use(cors());
 
 const verifyFBToken = async (req, res, next) => {
-  const token = req.headers.authorization;
-  if (!token) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader)
     return res.status(401).send({ message: "unauthorized access" });
-  }
 
+  const idToken = authHeader.split(" ")[1];
   try {
-    const idToken = token.split(" ")[1];
-    const decoded = await Admin.auth().verifyFBToken(idToken);
-    console.log("decoded  in the token", decoded);
+    const decoded = await admin.auth().verifyIdToken(idToken);
     req.decoded_email = decoded.email;
     next();
   } catch (err) {
+    console.error(err);
     return res.status(401).send({ message: "unauthorized access" });
   }
 };
@@ -54,7 +53,12 @@ async function run() {
 
     const verifyAdmin = async (req, res, next) => {
       const email = req.decoded_email;
+      const query = { email };
+      const user = await userCollection.findOne(query);
 
+      if (!user || user.role !== "admin") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
       next();
     };
 
@@ -80,18 +84,23 @@ async function run() {
     });
 
     // user patch api
-    app.patch("/users/:id/role", verifyAdmin, async (req, res) => {
-      const id = req.params.id;
-      const roleInfo = req.body;
-      const query = { _id: new ObjectId(id) };
-      const updateDoc = {
-        $set: {
-          role: roleInfo.role,
-        },
-      };
-      const result = await userCollection.updateOne(query, updateDoc);
-      res.send(result);
-    });
+    app.patch(
+      "/users/:id/role",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        const roleInfo = req.body;
+        const query = { _id: new ObjectId(id) };
+        const updateDoc = {
+          $set: {
+            role: roleInfo.role,
+          },
+        };
+        const result = await userCollection.updateOne(query, updateDoc);
+        res.send(result);
+      }
+    );
 
     // get single user by email
     app.get("/users/profile", async (req, res) => {
