@@ -10,6 +10,23 @@ const stripe = require("stripe")(process.env.STRIPE_SECRET);
 app.use(express.json());
 app.use(cors());
 
+const verifyFBToken = async (req, res, next) => {
+  const token = req.headers.authorization;
+  if (!token) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
+
+  try {
+    const idToken = token.split(" ")[1];
+    const decoded = await Admin.auth().verifyFBToken(idToken);
+    console.log("decoded  in the token", decoded);
+    req.decoded_email = decoded.email;
+    next();
+  } catch (err) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
+};
+
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@project-1.3gjxivd.mongodb.net/?appName=Project-1`;
 
 // Create a MongoClient with a MongoClientOptions object to set the Stable API version
@@ -33,24 +50,19 @@ async function run() {
     const userCollection = db.collection("users");
     const chiefCollection = db.collection("chiefs");
 
+    //middleware with database access
+
+    const verifyAdmin = async (req, res, next) => {
+      const email = req.decoded_email;
+
+      next();
+    };
+
     //user related API
     app.post("/users", async (req, res) => {
       const user = req.body;
       user.role = "user";
       user.createdAt = new Date();
-
-      app.patch("/users/:id", async (req, res) => {
-        const id = req.params.id;
-        const roleInfo = req.body;
-        const query = { _id: new ObjectId(id) };
-        const updateDoc = {
-          $set: {
-            role: roleInfo.role,
-          },
-        };
-        const result = await userCollection.updateOne(query, updateDoc);
-        res.send(result);
-      });
       // prevent duplicate email
       const existingUser = await userCollection.findOne({ email: user.email });
       if (existingUser) {
@@ -59,6 +71,40 @@ async function run() {
       const result = await userCollection.insertOne(user);
       res.send(result);
     });
+
+    app.get("/users/:email/role", async (req, res) => {
+      const email = req.params.email;
+      const query = { email };
+      const user = await userCollection.findOne(query);
+      res.send({ role: user?.role || "user" });
+    });
+
+    // user patch api
+    app.patch("/users/:id/role", verifyAdmin, async (req, res) => {
+      const id = req.params.id;
+      const roleInfo = req.body;
+      const query = { _id: new ObjectId(id) };
+      const updateDoc = {
+        $set: {
+          role: roleInfo.role,
+        },
+      };
+      const result = await userCollection.updateOne(query, updateDoc);
+      res.send(result);
+    });
+
+    // get single user by email
+    app.get("/users/profile", async (req, res) => {
+      const email = req.query.email;
+
+      if (!email) {
+        return res.status(400).send({ message: "Email is required" });
+      }
+
+      const result = await userCollection.findOne({ email });
+      res.send(result);
+    });
+
     // user get api
     app.get("/users", async (req, res) => {
       const user = await userCollection.find().toArray();
